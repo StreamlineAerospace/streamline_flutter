@@ -278,10 +278,12 @@ def make_vf_vg_plot(
     vf_vg_data: dict,
     suptitle: str = None,
     mode_floor_Hz: float = 0.0,
+    num_modes: int = None,
     damping_threshold: float = None,
     xaxes:list = ["keas", "ktas", "MACH"],
     xaxes_labels:list = ["KEAS", "KTAS", "MACH"],
     figure_savepath: str | Path = None,
+    ylim_damping=[None,None]
 ):
     """Generates standard V-g and V-f subplots with threshold scanning and annotations.
 
@@ -313,7 +315,7 @@ def make_vf_vg_plot(
     )
 
     v_all = []
-
+    count = 0
     for key, data in vf_vg_data.items():
         damping = data["damping"]
         frequency = data["frequency"]
@@ -327,6 +329,10 @@ def make_vf_vg_plot(
         # Filter out modes below mode_floor_Hz
         if f_v0 < mode_floor_Hz:
             continue
+
+        if num_modes is not None: 
+            if count >= num_modes: 
+                continue
 
         v_all.append(v_datas[0])
 
@@ -349,6 +355,7 @@ def make_vf_vg_plot(
             linewidth=1.2,
             label=mode_label,
         )
+        count += 1
 
 
         # 3. Check for threshold crossing via linear interpolation
@@ -420,13 +427,14 @@ def make_vf_vg_plot(
                 alpha=0.75,
             ),
         )
-    
-
+     
     # Axis formatting
     ax_vf.set_xlim([np.nanmin(v_datas[0]), np.nanmax(v_datas[0])])
     ax_vg.set_ylabel("Damping, $g$")
-    ax_vg.legend(loc="upper left", bbox_to_anchor=(1.02, 1), borderaxespad=0)
+    ax_vf.legend(loc="upper left", bbox_to_anchor=(1.02, 1), borderaxespad=0)
     ax_vf.set_ylabel("Frequency (Hz)")
+
+    ax_vg.set_ylim(ylim_damping)
 
     if suptitle:
         fig.suptitle(suptitle)
