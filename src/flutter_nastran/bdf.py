@@ -306,6 +306,10 @@ def split_nastran_deck(
         "BEGIN",
         "PARAM",
         "ENDDATA",
+        "DISPLACE",
+        "SPCFORCE",
+        "STRESS",
+        "STRESS(PLOT"
     }
 
     with open(input_bdf_path, "r", encoding="utf-8", errors="ignore") as f:

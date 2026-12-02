@@ -49,9 +49,9 @@ def extract_vf_vg_data(f06_path: str, altitude_ft: float) -> dict:
             # Initialize empty lists for the mode if it doesn't exist yet
             if mode_key not in res_dict:
                 res_dict[mode_key] = {
-                    "mach": [],
-                    "damping": [],
-                    "frequency": [],
+                    "Mach": [],
+                    "damping g": [],
+                    "frequency Hz": [],
                     "keas": [],
                     "ktas": []
                 }
@@ -63,9 +63,9 @@ def extract_vf_vg_data(f06_path: str, altitude_ft: float) -> dict:
             frq_arr = mode_data[:, i_frq].copy()
             
             # Extend the global mode lists with this subcase's data
-            res_dict[mode_key]["mach"].extend(mach_arr)
-            res_dict[mode_key]["damping"].extend(dmp_arr)
-            res_dict[mode_key]["frequency"].extend(frq_arr)
+            res_dict[mode_key]["Mach"].extend(mach_arr)
+            res_dict[mode_key]["damping g"].extend(dmp_arr)
+            res_dict[mode_key]["frequency Hz"].extend(frq_arr)
             res_dict[mode_key]["keas"].extend(mach_arr * a_kts * np.sqrt(rho_slug_ft3/rho0_slug_ft3))
             res_dict[mode_key]["ktas"].extend(mach_arr * a_kts)
 
@@ -88,11 +88,11 @@ def repair_vf_vg_curves(vf_vg_data: dict) -> dict:
     if num_modes <= 1:
         return vf_vg_data
 
-    num_steps = len(vf_vg_data[mode_keys[0]]["mach"])
+    num_steps = len(vf_vg_data[mode_keys[0]]["Mach"])
 
-    freq_raw = np.array([vf_vg_data[k]["frequency"] for k in mode_keys])
-    damp_raw = np.array([vf_vg_data[k]["damping"] for k in mode_keys])
-    mach_raw = np.array([vf_vg_data[k]["mach"] for k in mode_keys])
+    freq_raw = np.array([vf_vg_data[k]["frequency Hz"] for k in mode_keys])
+    damp_raw = np.array([vf_vg_data[k]["damping g"] for k in mode_keys])
+    mach_raw = np.array([vf_vg_data[k]["Mach"] for k in mode_keys])
     keas_raw = np.array([vf_vg_data[k]["keas"] for k in mode_keys])
     ktas_raw = np.array([vf_vg_data[k]["ktas"] for k in mode_keys])
 
@@ -160,9 +160,9 @@ def repair_vf_vg_curves(vf_vg_data: dict) -> dict:
     repaired_dict = {}
     for i, mode_key in enumerate(mode_keys):
         repaired_dict[mode_key] = {
-            "mach": repaired_mach[i],
-            "damping": repaired_damp[i],
-            "frequency": repaired_freq[i],
+            "Mach": repaired_mach[i],
+            "damping g": repaired_damp[i],
+            "frequency Hz": repaired_freq[i],
             "keas": keas_raw[i],
             "ktas": ktas_raw[i]
         }
@@ -223,11 +223,11 @@ def load_flutter_csv(csv_path: str | Path) -> dict:
 
     for mode in mode_cols:
         flutter_dict[mode] = {
-            "mach": mach_list,
+            "Mach": mach_list,
             "keas": keas_list,
             "ktas": ktas_list,
-            "frequency": df_freq[mode].tolist(),
-            "damping": df_damp[mode].tolist(),
+            "frequency Hz": df_freq[mode].tolist(),
+            "damping g": df_damp[mode].tolist(),
         }
 
     return flutter_dict
@@ -239,11 +239,11 @@ def get_flutter_onset(vf_vg_data: dict, damping_threshold: float):
 
     for key, data in vf_vg_data.items():
         
-        mach = data["mach"]
+        mach = data["Mach"]
         keas = data["keas"]
         ktas = data["ktas"]
-        damping = data["damping"]
-        frequency = data["frequency"]
+        damping = data["damping g"]
+        frequency = data["frequency Hz"]
 
         # 1. Identify frequency at lowest velocity (v = 0)
         m0_idx = np.argmin(np.abs(mach))
@@ -274,17 +274,30 @@ def get_flutter_onset(vf_vg_data: dict, damping_threshold: float):
     return threshold_crossings
 
 
+def export_vf_vg_data(input_data:dict, filename:str) -> str:
+
+    output_dict = {}
+    for mode in input_data.keys():
+
+        for key in input_data[mode]:
+
+            output_dict[f"({mode}) {key}"] = input_data[mode][key]
+
+    df = pd.DataFrame(data=output_dict)
+    df.to_csv(filename + ".csv") 
+
+
 def make_vf_vg_plot(
     vf_vg_data: dict,
     suptitle: str = None,
     mode_floor_Hz: float = 0.0,
     num_modes: int = None,
     damping_threshold: float = None,
-    xaxes:list = ["keas", "ktas", "MACH"],
+    xaxes:list = ["keas", "ktas", "Mach"],
     xaxes_labels:list = ["KEAS", "KTAS", "MACH"],
     figure_savepath: str | Path = None,
-    ylim_damping=[None,None]
-):
+    ylim_damping=[None,None],
+    axvline_vals=[]):
     """Generates standard V-g and V-f subplots with threshold scanning and annotations.
 
     Parameters
@@ -317,9 +330,9 @@ def make_vf_vg_plot(
     v_all = []
     count = 0
     for key, data in vf_vg_data.items():
-        damping = data["damping"]
-        frequency = data["frequency"]
-        v_datas = [data[x.lower()] for x in xaxes]
+        damping = data["damping g"]
+        frequency = data["frequency Hz"]
+        v_datas = [data[x] for x in xaxes]
         
 
         # 1. Identify frequency at lowest velocity (v = 0)
@@ -366,7 +379,13 @@ def make_vf_vg_plot(
 
             #trim threshold_crossings for modes below mode_floor_Hz
             threshold_crossings = [x for x in threshold_crossings if vf_vg_data[x["mode"]]["frequency"][0] >= mode_floor_Hz]
+    
+    #add axvlines if passed in 
+    if len(axvline_vals) > 0: 
+        for val in axvline_vals: 
+            ax_vg.axvline(x=val, color="red", linewidth=2)
 
+    
     ax_vf.set_xlabel(xaxes_labels[0])
 
     if len(xaxes) > 1: 
