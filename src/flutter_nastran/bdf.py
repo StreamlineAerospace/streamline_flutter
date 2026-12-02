@@ -20,7 +20,8 @@ def flutter_card(
         reference_chord:float, 
         output_dir:str, 
         complex_mode_output:bool=False,
-        base_speed_unit:str="in/sec") -> str: 
+        base_speed_unit:str="in/sec",
+        supaero:str="CPM") -> str: 
     """Generates a NASTRAN .bdf file containing commands and parameters for SOL 145 flutter sweep.
     Generates distinct FLUTTER/FLFACT cards for each Mach number to support DMIG subcases.
     """
@@ -75,8 +76,8 @@ $-----------------------------------------------------------------------"""
     # -------------------------------------------------------------------------
     # PARAM & AERO entries
     # -------------------------------------------------------------------------
-    model.add_param("VREF", [a], comment="Convert flutter output velocities from in/sec to Mach number")
-    model.add_param("SUPAERO", ["CPM"], comment="Use the CPM method for supersonic conditions")
+    model.add_param("VREF", [a], comment="Convert flutter output velocities to Mach number")
+    model.add_param("SUPAERO", [supaero], comment=f"Use the {supaero} method for supersonic conditions")
     if complex_mode_output:
         model.add_param("OPPHIPA", [0], comment="Output mode shapes to check spline interpolation")
 

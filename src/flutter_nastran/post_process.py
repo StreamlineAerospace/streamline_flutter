@@ -378,7 +378,7 @@ def make_vf_vg_plot(
                                                     damping_threshold=damping_threshold)
 
             #trim threshold_crossings for modes below mode_floor_Hz
-            threshold_crossings = [x for x in threshold_crossings if vf_vg_data[x["mode"]]["frequency"][0] >= mode_floor_Hz]
+            threshold_crossings = [x for x in threshold_crossings if vf_vg_data[x["mode"]]["frequency Hz"][0] >= mode_floor_Hz]
     
     #add axvlines if passed in 
     if len(axvline_vals) > 0: 
