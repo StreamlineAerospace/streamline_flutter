@@ -17,32 +17,46 @@ def flutter_card(
         altitude_ft:float, 
         Mach_sweep:list, 
         freq_interval_Hz:list, 
-        reference_chord_in:float, 
+        reference_chord:float, 
         output_dir:str, 
-        complex_mode_output:bool=False) -> str: 
+        complex_mode_output:bool=False,
+        base_speed_unit:str="in/sec",
+        supaero:str="CPM") -> str: 
     """Generates a NASTRAN .bdf file containing commands and parameters for SOL 145 flutter sweep.
     Generates distinct FLUTTER/FLFACT cards for each Mach number to support DMIG subcases.
     """
+    assert base_speed_unit in ["in/sec", "m/sec"]
+
     if complex_mode_output: 
         assert np.size(Mach_sweep) == 1
 
     # Calculate velocity in in/sec 
     a_ft_s = atm.sonic_speed(h_ft=altitude_ft)
-    a_in_s = a_ft_s * 12
+    a = a_ft_s * 12 #! units
+    a_unit = "in/sec"
 
-    rho_slinch = 0.000578704 * atm.air_density(h_ft=altitude_ft)
-    dens_factor = atm.air_density(h_ft=altitude_ft) / atm.air_density(h_ft=0)
+    rho = 0.000578704 * atm.air_density(h_ft=altitude_ft) #! units 
+    rho_ref = 0.000578704 * atm.air_density(h_ft=0)
+    dens_unit = "slinch/in^3"
+    dens_factor = rho/rho_ref
+
+    if base_speed_unit == "m/sec":
+            a = a*0.0254 #convert from in to m
+            rho = 515.379*(rho/0.000578704)#convert to kg/m^3
+            rho_ref = 515.379*(rho_ref/0.000578704)
+            dens_unit = "kg/m^3"
+            a_unit = "m/s"
     
     # Pre-calculate velocity bounds for each mach number based on frequency intervals
     freq_red_min_Hz = []
     freq_red_max_Hz = []
-    velocities_in_s = []
+    velocities = []
     
     for m in Mach_sweep:
-        v = m * a_in_s
-        velocities_in_s.append(v)
-        freq_red_min_Hz.append(min(freq_interval_Hz) * math.pi * reference_chord_in / v)
-        freq_red_max_Hz.append(max(freq_interval_Hz) * math.pi * reference_chord_in / v)
+        v = m * a
+        velocities.append(v)
+        freq_red_min_Hz.append(min(freq_interval_Hz) * math.pi * reference_chord / v)
+        freq_red_max_Hz.append(max(freq_interval_Hz) * math.pi * reference_chord / v)
     
     model = BDF(debug=False, log=None)
 
@@ -52,9 +66,8 @@ $Flutter Solution Data:          {int(altitude_ft/1000)}kft - KEAS Sweep
 $=======================================================================
 $
 $Altitude:             {altitude_ft:,.0f} ft
-$Air density:          {rho_slinch:.3E} slinch/in^3
-$Speed of sound:       {a_ft_s:,.1f} ft/sec
-$                        {a_in_s:,.1f} in/sec
+$Air density:          {rho:.3E} {dens_unit}
+$Speed of sound:       {a:,.1f} {a_unit}
 $
 $-----------------------------------------------------------------------
 $Input deck created:   {datetime.now().strftime('%d-%b-%y')}
@@ -63,14 +76,14 @@ $-----------------------------------------------------------------------"""
     # -------------------------------------------------------------------------
     # PARAM & AERO entries
     # -------------------------------------------------------------------------
-    model.add_param("VREF", [a_in_s], comment="Convert flutter output velocities from in/sec to Mach number")
-    model.add_param("SUPAERO", ["CPM"], comment="Use the CPM method for supersonic conditions")
+    model.add_param("VREF", [a], comment="Convert flutter output velocities to Mach number")
+    model.add_param("SUPAERO", [supaero], comment=f"Use the {supaero} method for supersonic conditions")
     if complex_mode_output:
         model.add_param("OPPHIPA", [0], comment="Output mode shapes to check spline interpolation")
 
     model.add_aero(
-        cref=float(reference_chord_in),
-        rho_ref=1.146E-7,
+        cref=float(reference_chord),
+        rho_ref=rho_ref,
         velocity=None,
         acsid=0,
         sym_xz=0,
@@ -93,7 +106,7 @@ $-----------------------------------------------------------------------"""
         mach_factor = round(m, 4)
         
         # Generate a narrow velocity band around the matched point velocity
-        v_base = velocities_in_s[i]
+        v_base = velocities[i]
         v_band = [v_base]
         # Example narrow band: 0.8x to 1.2x matched velocity
         if complex_mode_output:
@@ -146,7 +159,8 @@ def generate_sol145_master_bdf(
         max_freq_Hz:float, 
         min_freq_Hz:float=None, 
         complex_mode_output:bool=False, 
-        aerosymflag:str="SYMMETRIC") -> str:
+        aerosymflag:str="SYMMETRIC",
+        wtmass=0.00259,) -> str:
     """Generates a master run .bdf file for SOL 145 flutter analysis.
     Adds subcase blocks if mach_list is provided to support DMIG matching.
     """
@@ -165,7 +179,7 @@ def generate_sol145_master_bdf(
                         "CEND\n",
                         f"    TITLE = {base_title}\n",
                         "    ECHO = NONE\n",
-                        f"    METHOD = {fid}\n", 
+                        f"    METHOD = {fid}\n",
                         f"    AESYMXZ = {aerosymflag}\n",
                         f"    SPC={spc_id}\n"]
     
@@ -190,7 +204,8 @@ def generate_sol145_master_bdf(
     model.add_param("OGEOM", ["NO"])
     model.add_param("AUTOSPC", ["NO"])
     model.add_param("AUTOSPRT", ["NO"])
-    model.add_param("WTMASS", [0.00259])
+    if wtmass is not None: 
+        model.add_param("WTMASS", [wtmass]) #! units
 
     if min_freq_Hz is not None: 
         model.add_param("LFREQ", [min_freq_Hz])
@@ -292,6 +307,10 @@ def split_nastran_deck(
         "BEGIN",
         "PARAM",
         "ENDDATA",
+        "DISPLACE",
+        "SPCFORCE",
+        "STRESS",
+        "STRESS(PLOT"
     }
 
     with open(input_bdf_path, "r", encoding="utf-8", errors="ignore") as f:
