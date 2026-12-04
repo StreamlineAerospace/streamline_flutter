@@ -293,11 +293,14 @@ def make_vf_vg_plot(
     mode_floor_Hz: float = 0.0,
     num_modes: int = None,
     damping_threshold: float = None,
-    xaxes:list = ["keas", "ktas", "Mach"],
-    xaxes_labels:list = ["KEAS", "KTAS", "MACH"],
+    xaxes: list = ["keas", "ktas", "Mach"],
+    xaxes_labels: list = ["KEAS", "KTAS", "MACH"],
     figure_savepath: str | Path = None,
-    ylim_damping=[None,None],
-    axvline_vals=[]):
+    ylim_damping=[None, None],
+    axvline_vals=[],
+    axvline_labels: list[str] = [],
+    databox_text: str = None,
+):
     """Generates standard V-g and V-f subplots with threshold scanning and annotations.
 
     Parameters
@@ -312,8 +315,18 @@ def make_vf_vg_plot(
     damping_threshold : float, optional
         Damping value (e.g., 0.03 or 0.0) to scan for flutter onset. The lowest-velocity crossing
         will be marked with a vertical line and an arrow annotation.
+    axvline_vals : list, optional
+        X-axis values at which to draw vertical reference lines on the V-g plot.
+    axvline_labels : list[str], optional
+        Annotations corresponding to `axvline_vals`, centered vertically along each line.
+    databox_text : str, optional
+        Text string displayed in a legend-style box to the right of the V-g subplot.
     """
     assert len(xaxes) == len(xaxes_labels)
+    if axvline_labels:
+        assert len(axvline_vals) == len(axvline_labels), (
+            "axvline_labels must have the same length as axvline_vals"
+        )
 
     def make_converter(x_from, x_to):
         """Creates an interpolation function between two monotonic 1D arrays."""
@@ -321,19 +334,22 @@ def make_vf_vg_plot(
             x_from, x_to = x_from[::-1], x_to[::-1]
         return lambda val: np.interp(val, x_from, x_to)
 
+    #get mach number limits 
+    max_mach = max(vf_vg_data["Mode 1"]["Mach"])
+    min_mach = min(vf_vg_data["Mode 1"]["Mach"])
+
     fig, (ax_vg, ax_vf) = plt.subplots(
-        2, 1, figsize=(9, 8), 
-        sharex=True, 
-        constrained_layout=True
+        2, 1, figsize=(9, 8), sharex=True, constrained_layout=True
     )
 
     v_all = []
     count = 0
+    threshold_crossings = []
+
     for key, data in vf_vg_data.items():
         damping = data["damping g"]
         frequency = data["frequency Hz"]
         v_datas = [data[x] for x in xaxes]
-        
 
         # 1. Identify frequency at lowest velocity (v = 0)
         v0_idx = np.argmin(np.abs(v_datas[0]))
@@ -343,8 +359,8 @@ def make_vf_vg_plot(
         if f_v0 < mode_floor_Hz:
             continue
 
-        if num_modes is not None: 
-            if count >= num_modes: 
+        if num_modes is not None:
+            if count >= num_modes:
                 continue
 
         v_all.append(v_datas[0])
@@ -370,30 +386,63 @@ def make_vf_vg_plot(
         )
         count += 1
 
+    # 3. Check for threshold crossing via linear interpolation
+    if damping_threshold is not None:
+        threshold_crossings = get_flutter_onset(
+            vf_vg_data=vf_vg_data, damping_threshold=damping_threshold
+        )
+        # Trim threshold_crossings for modes below mode_floor_Hz
+        threshold_crossings = [
+            x
+            for x in threshold_crossings
+            if vf_vg_data[x["mode"]]["frequency Hz"][0] >= mode_floor_Hz
+        ]
 
-        # 3. Check for threshold crossing via linear interpolation
-        threshold_crossings = []
-        if damping_threshold is not None:
-            threshold_crossings = get_flutter_onset(vf_vg_data=vf_vg_data,
-                                                    damping_threshold=damping_threshold)
+    # Set ylim before placing axvlines/annotations if needed
+    ax_vg.set_ylim(ylim_damping)
 
-            #trim threshold_crossings for modes below mode_floor_Hz
-            threshold_crossings = [x for x in threshold_crossings if vf_vg_data[x["mode"]]["frequency Hz"][0] >= mode_floor_Hz]
-    
-    #add axvlines if passed in 
-    if len(axvline_vals) > 0: 
-        for val in axvline_vals: 
-            ax_vg.axvline(x=val, color="red", linewidth=2)
+    # Add axvlines and centered rotated annotations if passed in
+    if len(axvline_vals) > 0:
+        line_color = "red"
+        for idx, val in enumerate(axvline_vals):
 
-    
+            if val > max_mach or val < min_mach: continue
+
+            ax_vg.axvline(x=val, color=line_color, linewidth=2)
+            if idx < len(axvline_labels) and axvline_labels[idx]:
+                ax_vg.text(
+                    val,
+                    0.5,
+                    axvline_labels[idx],
+                    transform=ax_vg.get_xaxis_transform(),
+                    color=line_color,
+                    rotation=90,
+                    ha="center",
+                    va="center",
+                    fontsize=8,
+                    bbox=dict(
+                        boxstyle="square,pad=0.15",
+                        facecolor="white",
+                        edgecolor="none",
+                        alpha=1,
+                    ),
+                )
+
     ax_vf.set_xlabel(xaxes_labels[0])
 
-    if len(xaxes) > 1: 
-        for i,_ in enumerate(xaxes):
-            if i == 0: continue  
-            ax = ax_vf.secondary_xaxis(-0.22*i, functions=(make_converter(v_datas[0], v_datas[i]), make_converter(v_datas[i], v_datas[0])))
+    if len(xaxes) > 1:
+        for i, _ in enumerate(xaxes):
+            if i == 0:
+                continue
+            ax = ax_vf.secondary_xaxis(
+                -0.22 * i,
+                functions=(
+                    make_converter(v_datas[0], v_datas[i]),
+                    make_converter(v_datas[i], v_datas[0]),
+                ),
+            )
             ax.set_xlabel(xaxes_labels[i])
-    
+
     # Reference lines on V-g plot
     if damping_threshold is not None and damping_threshold != 0.0:
         ax_vg.axhline(
@@ -403,7 +452,6 @@ def make_vf_vg_plot(
             linewidth=1.2,
             label=f"Threshold ($g={damping_threshold}$)",
         )
-    
 
     # Handle lowest-velocity crossing annotation
     if damping_threshold is not None and len(threshold_crossings) > 0:
@@ -446,20 +494,37 @@ def make_vf_vg_plot(
                 alpha=0.75,
             ),
         )
-     
+
+    # Add databox to the right of ax_vg, aligned with ax_vf's legend
+    if databox_text:
+        ax_vg.text(
+            1.02,
+            1.0,
+            databox_text,
+            transform=ax_vg.transAxes,
+            ha="left",
+            va="top",
+            fontsize=9,
+            bbox=dict(
+                boxstyle="round,pad=0.4",
+                facecolor="white",
+                edgecolor="#cccccc",
+                alpha=0.9,
+            ),
+        )
+
     # Axis formatting
     ax_vf.set_xlim([np.nanmin(v_datas[0]), np.nanmax(v_datas[0])])
     ax_vg.set_ylabel("Damping, $g$")
     ax_vf.legend(loc="upper left", bbox_to_anchor=(1.02, 1), borderaxespad=0)
     ax_vf.set_ylabel("Frequency (Hz)")
 
-    ax_vg.set_ylim(ylim_damping)
-
     if suptitle:
         fig.suptitle(suptitle)
 
-    if figure_savepath is not None: 
-        try: 
-            fig.savefig(figure_savepath._str.split(".")[0] + ".png")
-        except: 
-            print(f"Failed to save figure to {figure_savepath._str}")
+    if figure_savepath is not None:
+        try:
+            save_path = Path(figure_savepath).with_suffix(".png")
+            fig.savefig(save_path, bbox_inches="tight")
+        except Exception as e:
+            print(f"Failed to save figure to {figure_savepath}: {e}")

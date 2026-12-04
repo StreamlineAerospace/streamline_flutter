@@ -29,5 +29,5 @@ __all__ = [
     "get_propeller_coeffs_bet",
     "generate_whirl_flutter_dictionaries",
     "update_struct_bdf_hub_grid",
-    "export_vf_vg_data"
+    "export_vf_vg_data",
 ]
