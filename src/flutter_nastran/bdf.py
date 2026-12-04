@@ -488,10 +488,6 @@ def split_nastran_deck(
     return output_struc_path, output_aero_path
 
 
-def add_gyro_dmig_to_bdf():
-    pass
-
-
 def add_whirl_flutter_dmig_to_bdf(
     xRUN_bdf_filepath: str,
     hub_grid_id: int,
