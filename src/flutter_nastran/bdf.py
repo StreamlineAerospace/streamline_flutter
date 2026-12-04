@@ -148,6 +148,74 @@ $-----------------------------------------------------------------------"""
     return output_path
 
 
+def generate_sol107_master_bdf(
+        struct_card_path: str, 
+        output_dir: str, 
+        spc_id: int, 
+        base_title: str,
+        wtmass: float = 0.00259) -> str:
+    #! UNTESTED
+    """Generates a master run .bdf file for SOL 107 direct complex eigenvalue (vacuum whirl) analysis.
+    Includes commented trigger hooks so add_whirl_flutter_dmig_to_bdf() works seamlessly.
+    """
+    struct_name = os.path.basename(struct_card_path)
+    title = struct_name.split("_STRUCT")[0]
+    output_file = os.path.join(output_dir, f"xRUN_{title}_SOL107.bdf")
+ 
+    pre_bulk_lines = [
+        "INIT MASTER(S)\n",
+        "NASTRAN SYSTEM(442)=-1,SYSTEM(319)=1\n",
+        "SOL 107\n",
+        "TIME 10000\n",
+        "GEOMCHECK, NONE\n",
+        "CEND\n",
+        f"    TITLE = {base_title}\n",
+        "    ECHO = NONE\n",
+        "$METHOD = 1000\n",
+        f"    SPC = {spc_id}\n",
+        "    VECTOR = ALL\n",
+        "\nSUBCASE 1\n",
+        "    LABEL = Vacuum Whirl Analysis\n",
+        "$FMETHOD = 1000\n",
+        "\nBEGIN BULK\n"
+    ]
+
+    model = BDF(debug=False, log=None)
+    model.add_param("POST", [-1])
+    model.add_param("OGEOM", ["NO"])
+    model.add_param("AUTOSPC", ["NO"])
+    model.add_param("AUTOSPRT", ["NO"])
+    if wtmass is not None: 
+        model.add_param("WTMASS", [wtmass])
+
+    temp_bulk_path = output_file + ".tmp"
+    model.write_bdf(temp_bulk_path, size=8, is_double=False)
+
+    with open(temp_bulk_path, "r") as f:
+        bulk_cards = [
+            line for line in f 
+            if not line.strip().startswith("$pyNastran") and not line.strip().startswith("ENDDATA")
+        ]
+
+    if os.path.exists(temp_bulk_path):
+        os.remove(temp_bulk_path)
+
+    include_section = (
+        "$\n"
+        "$Structural Model\n"
+        f"INCLUDE '{struct_name}'\n"
+        "$\n"
+        "ENDDATA\n"
+    )
+
+    with open(output_file, "w") as f:
+        f.writelines(pre_bulk_lines)
+        f.writelines(bulk_cards)
+        f.write(include_section)
+
+    return output_file
+
+
 def generate_sol145_master_bdf(
         flutter_card_path:str, 
         struct_card_path:str, 
@@ -420,140 +488,8 @@ def split_nastran_deck(
     return output_struc_path, output_aero_path
 
 
-def add_whirl_flutter_dmig_to_bdf2(
-    xRUN_bdf_filepath: str,
-    hub_grid_id: int,
-    mach_matrices: dict,
-    num_complex_roots: int = 30
-):
-    """
-    Applies whirl flutter DMIG matrices across multiple Mach numbers, adds the EIGC complex
-    eigenvalue solver, and links the unique matrices to pre-existing SUBCASE blocks.
-
-    Args:
-        xRUN_bdf_filepath (str): Path to the master xRUN .bdf file.
-        hub_grid_id (int): Structural GRID ID of the propeller hub.
-        mach_matrices (dict): {mach_float: (gyro_dict, aero_damping_dict, aero_stiffness_dict)}
-        num_complex_roots (int): Number of desired complex roots (ND) on the EIGC card.
-    """
-    if not isinstance(hub_grid_id, int):
-        raise ValueError(f"hub_grid_id must be an integer, got {type(hub_grid_id)}: {hub_grid_id}")
-
-    cont_counter = 1
-
-    def next_cont() -> str:
-        nonlocal cont_counter
-        tag = f"*C{cont_counter:<6d}"  # Exactly 8 characters
-        cont_counter += 1
-        return tag
-
-    def format_dmig_large_field(matrix_name: str, matrix_dict: dict) -> list[str]:
-        """Formats a square unsymmetric double-precision DMIG matrix in 16-char large-field format."""
-        if not matrix_dict:
-            return []
-
-        lines = [
-            "$" + "-" * 79 + "\n",
-            f"$ DMIG Matrix {matrix_name}\n"
-        ]
-
-        # Header entry: GJ=0, IFO=1 (Square), TIN=2 (Double Prec), TOUT=2 (Double Prec), POLAR=0
-        c_hdr = next_cont()
-        lines.append(f"{'DMIG*':<8}{matrix_name:>16}{0:>16d}{1:>16d}{2:>16d}{c_hdr}\n")
-        lines.append(f"{c_hdr}{2:>16d}{0:>16d}{'':>16}{'':>16}\n")
-
-        # Column and Row entries
-        for col in sorted(matrix_dict.keys()):
-            rows = sorted(matrix_dict[col].keys())
-            if not rows:
-                continue
-
-            c_curr = next_cont()
-            lines.append(f"{'DMIG*':<8}{matrix_name:>16}{hub_grid_id:>16d}{int(col):>16d}{'':>16}{c_curr}\n")
-
-            for idx, row in enumerate(rows):
-                val = float(matrix_dict[col][row])
-                has_more = idx < (len(rows) - 1)
-                c_next = next_cont() if has_more else ""
-                lines.append(
-                    f"{c_curr}{hub_grid_id:>16d}{int(row):>16d}{val:>16.9E}{'':>16}{c_next}\n"
-                )
-                c_curr = c_next
-
-        return lines
-
-    # 1. Build all DMIG and EIGC bulk data lines
-    dmig_cards = []
-    for mach in sorted(mach_matrices.keys()):
-        gyro_dict, damping_dict, stiffness_dict = mach_matrices[mach]
-        m_id = int(round(float(mach) * 100))
-        k_name = f"KPROP{m_id}"
-        b_name = f"BPROP{m_id}"
-
-        # Apply Nastran Left-Hand-Side sign conventions:
-        # [K_DMIG] = -[K_aero]
-        # [B_DMIG] = [G_gyro] - [B_aero]
-        k_dmig = {}
-        for (r, c), val in stiffness_dict.items():
-            if abs(val) > 1e-12:
-                k_dmig.setdefault(c, {})[r] = -float(val)
-
-        b_dmig = {}
-        all_b_keys = set(gyro_dict.keys()).union(set(damping_dict.keys()))
-        for (r, c) in all_b_keys:
-            val = float(gyro_dict.get((r, c), 0.0)) - float(damping_dict.get((r, c), 0.0))
-            if abs(val) > 1e-12:
-                b_dmig.setdefault(c, {})[r] = val
-
-        dmig_cards.extend(format_dmig_large_field(k_name, k_dmig))
-        dmig_cards.extend(format_dmig_large_field(b_name, b_dmig))
-
-    # Add EIGC card (Field 8 = ND = num_complex_roots)
-    dmig_cards.append("$DYNAMIC\n")
-    dmig_cards.append(
-        f"{'EIGC':<8}{20:>8d}{'HESS':>8}{'MAX':>8}{'':>8}{'':>8}{'':>8}{num_complex_roots:>8d}\n"
-    )
-
-    # 2. Inject Case Control selections and Bulk Data cards into a new _WHIRL deck
-    file_dir, file_name = os.path.split(xRUN_bdf_filepath)
-    name, ext = os.path.splitext(file_name)
-    output_bdf_path = os.path.join(file_dir, f"{name}_WHIRL{ext}")
-
-    with open(xRUN_bdf_filepath, "r") as fin, open(output_bdf_path, "w") as fout:
-        case_control = True
-        for line in fin:
-            if line.strip() == "BEGIN BULK":
-                case_control = False
-
-            if line.strip() == "ENDDATA":
-                fout.writelines(dmig_cards)
-                fout.write(line)
-                continue
-
-            if case_control:
-                if line.strip().startswith("METHOD"):
-                    fout.write(line)
-                    fout.write("    CMETHOD = 20\n")
-                    continue
-
-                if line.strip().startswith("FMETHOD"):
-                    fout.write(line)
-                    parts = line.split("=")
-                    if len(parts) == 2:
-                        try:
-                            fmethod_id = int(parts[1].strip())
-                            if fmethod_id > 1000:
-                                m_id = fmethod_id - 1000
-                                fout.write(f"    K2PP = KPROP{m_id}\n")
-                                fout.write(f"    B2PP = BPROP{m_id}\n")
-                        except ValueError:
-                            pass
-                    continue
-
-            fout.write(line)
-
-    print(f"Successfully generated DMIG matched-point deck: {output_bdf_path}")
-    return output_bdf_path
+def add_gyro_dmig_to_bdf():
+    pass
 
 
 def add_whirl_flutter_dmig_to_bdf(
