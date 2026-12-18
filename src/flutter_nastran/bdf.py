@@ -46,6 +46,8 @@ def flutter_card(
             rho_ref = 515.379*(rho_ref/0.000578704)
             dens_unit = "kg/m^3"
             a_unit = "m/s"
+
+    print(f"Generating Flutter Card with Base Speed Unit: {base_speed_unit}")
     
     # Pre-calculate velocity bounds for each mach number based on frequency intervals
     freq_red_min_Hz = []
@@ -273,6 +275,7 @@ def generate_sol145_master_bdf(
     model.add_param("AUTOSPC", ["NO"])
     model.add_param("AUTOSPRT", ["NO"])
     if wtmass is not None: 
+        print(f"Applying Parameter: WTMASS ({wtmass})")
         model.add_param("WTMASS", [wtmass]) #! units
 
     if min_freq_Hz is not None: 

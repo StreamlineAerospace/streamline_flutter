@@ -124,7 +124,10 @@ def get_propeller_coeffs_bet(
 def generate_whirl_flutter_dictionaries(omega, Ixx, rho, V, D, C_k, C_b):
     """
     Generates dimensional NASTRAN DMIG dictionaries for gyroscopic, aerodynamic 
-    stiffness, and aerodynamic damping matrices.
+    stiffness, and aerodynamic damping matrices. The aero stiffness and damping 
+    matrices are using sign conventions for the RHS, to be used for DMIG, they must
+    be multiplied by -1. The gyro dictionary output already correctly configured for 
+    location on the LHS. 
     
     Parameters:
     - omega: Propeller speed (rad/s). Positive assumes clockwise rotation looking forward.
@@ -169,12 +172,15 @@ def generate_whirl_flutter_dictionaries(omega, Ixx, rho, V, D, C_k, C_b):
     for (row, col), coeff in C_b.items():
         # A. Damping from Translational Rates (DOFs 1, 2, 3)
         if col in [1, 2, 3]:  
+            n = 1
+            if col == 2:
+                n = -1
             if row in [1, 2, 3]:
                 # Force induced by translational rate
-                scale = (q * S) / V
+                scale = n*(q * S) / V
             elif row in [4, 5, 6]:
                 # Moment induced by translational rate
-                scale = (q * S * D) / V
+                scale = n*(q * S * D) / V
                 
         # B. Damping from Angular Rates (DOFs 4, 5, 6)
         elif col in [4, 5, 6]: 
