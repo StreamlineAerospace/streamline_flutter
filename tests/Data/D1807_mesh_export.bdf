@@ -1,0 +1,68 @@
+INIT MASTER(S)
+NASTRAN SYSTEM(319)=1
+ID D1807,Femap
+SOL SEFLUTTR
+TIME 10000
+CEND
+  TITLE = FLUTTER EXPORT
+  ECHO = NONE
+  DISPLACEMENT(PLOT) = ALL
+  SPCFORCE(PLOT) = ALL
+  STRESS(PLOT,CORNER) = ALL
+  SPC = 1
+  METHOD = 1
+BEGIN BULK
+$ ***************************************************************************
+$   Written by : Femap with NX Nastran
+$   Version    : 11.0.1
+$   Translator : NX Nastran
+$   From Model : C:\00_WORKING\Beta Northstar\Rodden Rose Flutter Validation\D1807_mesh.modfem
+$   Date       : Thu Dec 17 15:51:09 2026
+$ ***************************************************************************
+$
+PARAM,POST,-1
+PARAM,OGEOM,NO
+PARAM,AUTOSPC,YES
+PARAM,GRDPNT,0
+PARAM,WTMASS,.00259
+CORD2C         1       0      0.      0.      0.      0.      0.      1.+FEMAPC1
++FEMAPC1      1.      0.      1.
+CORD2S         2       0      0.      0.      0.      0.      0.      1.+FEMAPC2
++FEMAPC2      1.      0.      1.
+$ Femap with NX Nastran Coordinate System 15 : Rectangular Coordinate System
+CORD2R        15       0      0.      0.      0.      0.      0.     -1.+       
++            -1.      0.      0.
+AERO           0      0.      0.      0.       0       0                
+EIGRL          1             10.               0                    MASS
+$ Femap with NX Nastran Constraint Set 1 : NASTRAN SPC 1
+SPC1           1  123456    1001
+SPC1           1  123456    1002
+SPC1           1  123456    1003
+SPC1           1  123456    1005
+$ Femap with NX Nastran Property 1 : SPRING/DAMPER Property
+PBUSH          1       K   1.+10   1.+10   1.+10   1.+10  2542.2  2498.2+       
++                      B                                  .26387  .39237                
+$ Femap with NX Nastran Property 3 : DOF SPRING Property
+GRID           1       0      0.      1.      0.       0  123456        
+GRID         999       0      0.      0.      0.      15
+GRID        1000       0  3.5035      0.      0.       0
+GRID        1001       0      0.      0.      0.       0
+GRID        1002       0      1.      0.      0.       0
+GRID        1003       0      0.      1.      0.       0
+GRID        1005       0  3.5035      0.      0.       0
+CBUSH          1       1    1005    1000                               0
+RBE2         999    1000  123456     999
+CELAS2      10041000000.    1003       3       1       3      0.
+CONM2       1005     999      15 3.82711      0.      0.      0.        +       
++             0.      0. 246.761      0.      0. 246.761
+CONM2       1006    1003       0      1.      0.      0.      0.                
+$ Femap with NX Nastran Aero Property 2000 : Aero Property
+PAERO1      2000                                                        
+$ Femap with NX Nastran Aero Panel 2000 : Aero Panel
+CAERO1      2000    2000       0       2       2                       1+       
++             0.      0.      0.      1.      0.      1.      0.      1.
+SET1        2000    1001    1002    1003                                
+$ Femap with NX Nastran Aero Spline 2000 : Aero Spline
+SPLINE2     2000    2000    2000    2003    2000      0.      1.        +       
++            -1.     -1.            BOTH                                
+ENDDATA a73bc554

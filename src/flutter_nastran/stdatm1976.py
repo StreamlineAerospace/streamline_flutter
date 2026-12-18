@@ -45,7 +45,3 @@ def sonic_speed(h_ft):
     a_m_s = math.sqrt(1.4*287.05*T_K)
     a_ft_s = a_m_s*3.28084
     return a_ft_s
-
-
-if __name__ == "__main__":
-    pass 

@@ -223,11 +223,11 @@ def load_flutter_csv(csv_path: str | Path) -> dict:
 
     for mode in mode_cols:
         flutter_dict[mode] = {
-            "Mach": mach_list,
-            "keas": keas_list,
-            "ktas": ktas_list,
-            "frequency Hz": df_freq[mode].tolist(),
-            "damping g": df_damp[mode].tolist(),
+            "Mach": np.array(mach_list),
+            "keas": np.array(keas_list),
+            "ktas": np.array(ktas_list),
+            "frequency Hz": np.array(df_freq[mode].tolist()),
+            "damping g": np.array(df_damp[mode].tolist()),
         }
 
     return flutter_dict

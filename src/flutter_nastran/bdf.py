@@ -2,8 +2,8 @@
 import numpy as np
 from flutter_nastran import stdatm1976 as atm 
 from pyNastran.bdf.bdf import BDF
-from pyNastran.bdf.cards import dmig
 from datetime import datetime
+import shutil
 import math
 import os
 
@@ -150,74 +150,6 @@ $-----------------------------------------------------------------------"""
     return output_path
 
 
-def generate_sol107_master_bdf(
-        struct_card_path: str, 
-        output_dir: str, 
-        spc_id: int, 
-        base_title: str,
-        wtmass: float = 0.00259) -> str:
-    #! UNTESTED
-    """Generates a master run .bdf file for SOL 107 direct complex eigenvalue (vacuum whirl) analysis.
-    Includes commented trigger hooks so add_whirl_flutter_dmig_to_bdf() works seamlessly.
-    """
-    struct_name = os.path.basename(struct_card_path)
-    title = struct_name.split("_STRUCT")[0]
-    output_file = os.path.join(output_dir, f"xRUN_{title}_SOL107.bdf")
- 
-    pre_bulk_lines = [
-        "INIT MASTER(S)\n",
-        "NASTRAN SYSTEM(442)=-1,SYSTEM(319)=1\n",
-        "SOL 107\n",
-        "TIME 10000\n",
-        "GEOMCHECK, NONE\n",
-        "CEND\n",
-        f"    TITLE = {base_title}\n",
-        "    ECHO = NONE\n",
-        "$METHOD = 1000\n",
-        f"    SPC = {spc_id}\n",
-        "    VECTOR = ALL\n",
-        "\nSUBCASE 1\n",
-        "    LABEL = Vacuum Whirl Analysis\n",
-        "$FMETHOD = 1000\n",
-        "\nBEGIN BULK\n"
-    ]
-
-    model = BDF(debug=False, log=None)
-    model.add_param("POST", [-1])
-    model.add_param("OGEOM", ["NO"])
-    model.add_param("AUTOSPC", ["NO"])
-    model.add_param("AUTOSPRT", ["NO"])
-    if wtmass is not None: 
-        model.add_param("WTMASS", [wtmass])
-
-    temp_bulk_path = output_file + ".tmp"
-    model.write_bdf(temp_bulk_path, size=8, is_double=False)
-
-    with open(temp_bulk_path, "r") as f:
-        bulk_cards = [
-            line for line in f 
-            if not line.strip().startswith("$pyNastran") and not line.strip().startswith("ENDDATA")
-        ]
-
-    if os.path.exists(temp_bulk_path):
-        os.remove(temp_bulk_path)
-
-    include_section = (
-        "$\n"
-        "$Structural Model\n"
-        f"INCLUDE '{struct_name}'\n"
-        "$\n"
-        "ENDDATA\n"
-    )
-
-    with open(output_file, "w") as f:
-        f.writelines(pre_bulk_lines)
-        f.writelines(bulk_cards)
-        f.write(include_section)
-
-    return output_file
-
-
 def generate_sol145_master_bdf(
         flutter_card_path:str, 
         struct_card_path:str, 
@@ -313,6 +245,142 @@ def generate_sol145_master_bdf(
 
     with open(output_file, "w") as f:
         [f.write(line) for line in pre_bulk_lines]
+        f.writelines(bulk_cards)
+        f.write(include_section)
+
+    return output_file
+
+
+def generate_sol107_master_bdf(
+    struct_card_path: str,
+    output_dir: str,
+    spc_id: int,
+    base_title: str,
+    num_roots: int = 4,
+    wtmass: float = 0.00259,
+    DMIG: dict = None
+) -> str:
+    """
+    Generates a master run .bdf file for NX Nastran 8.5 SOL 107 (Direct Complex Eigenvalue) analysis.
+
+    Args:
+        struct_card_path (str): Path to the structural .bdf file.
+        output_dir (str): Directory where output .bdf files will be saved.
+        spc_id (int): SPC constraint set ID.
+        base_title (str): Title for the Case Control deck.
+        num_roots (int): Number of complex eigenvalues (ND) to extract.
+        wtmass (float): Weight-to-mass conversion factor (PARAM,WTMASS).
+        DMIG (dict, optional): Dictionary specifying a DMIG matrix to apply, formatted as:
+            {
+                "matrix": {(row_dof, col_dof): float_val, ...},
+                "grid_id": int
+            }
+            Assumes the target GRID in struct_card_path already has the desired CD
+            (displacement coordinate system) assigned.
+
+    Returns:
+        str: Path to the generated master SOL 107 .bdf file.
+    """
+    os.makedirs(output_dir, exist_ok=True)
+
+    struct_name = os.path.basename(struct_card_path)
+    title = struct_name.split("_STRUCT")[0]
+    if title.endswith(".bdf"):
+        title = os.path.splitext(title)[0]
+
+    # Ensure the structural BDF is present in output_dir so the relative INCLUDE resolves cleanly
+    dest_struct_path = os.path.join(output_dir, struct_name)
+    if os.path.abspath(struct_card_path) != os.path.abspath(dest_struct_path):
+        shutil.copy2(struct_card_path, dest_struct_path)
+
+    has_dmig = DMIG is not None and bool(DMIG.get("matrix"))
+    suffix = "_GYRO" if has_dmig else ""
+    output_file = os.path.join(output_dir, f"xRUN_{title}_SOL107{suffix}.bdf")
+
+    # 1. Build Executive & Case Control Deck (NX Nastran 8.5 SOL 107 safe)
+    pre_bulk_lines = [
+        "INIT MASTER(S)\n",
+        "NASTRAN SYSTEM(442)=-1,SYSTEM(319)=1\n",
+        "SOL 107\n",
+        "TIME 10000\n",
+        "GEOMCHECK, NONE\n",
+        "CEND\n",
+        f"    TITLE = {base_title}\n",
+        "    ECHO = NONE\n",
+        "    CMETHOD = 10\n",
+        f"    SPC = {spc_id}\n",
+        "    VECTOR(PRINT) = ALL\n",
+    ]
+
+    if has_dmig:
+        pre_bulk_lines.append("    B2PP = BGYRO\n")
+
+    pre_bulk_lines.append("\nBEGIN BULK\n")
+
+    # 2. Format Bulk Data Parameters, EIGC, and optional DMIG via pyNastran
+    model = BDF(debug=False, log=None)
+    model.add_param("OGEOM", ["NO"])
+    model.add_param("AUTOSPC", ["YES"])
+    model.add_param("AUTOSPRT", ["NO"])
+    if wtmass is not None:
+        model.add_param("WTMASS", [wtmass])
+
+    model.add_eigc(
+        sid=10,
+        method="CLAN",
+        neigenvalues=num_roots,
+        norm="MAX",
+        grid=None,
+        component=None,
+        epsilon=None
+    )
+
+    if has_dmig:
+        hub_grid_id = int(DMIG["grid_id"])
+        matrix_dict = DMIG["matrix"]
+
+        gcj, gci, real_vals = [], [], []
+        for (r, c), val in matrix_dict.items():
+            if abs(val) > 1e-12:
+                gcj.append((hub_grid_id, int(c)))
+                gci.append((hub_grid_id, int(r)))
+                real_vals.append(float(val))
+
+        if real_vals:
+            model.add_dmig(
+                name="BGYRO",
+                ifo=1,
+                tin=1,
+                tout=1,
+                polar=0,
+                ncols=None,
+                GCj=gcj,
+                GCi=gci,
+                Real=real_vals
+            )
+
+    temp_bulk_path = output_file + ".tmp"
+    model.write_bdf(temp_bulk_path, size=8, is_double=False)
+
+    with open(temp_bulk_path, "r") as f:
+        bulk_cards = [
+            line for line in f
+            if not line.strip().startswith("$pyNastran") and not line.strip().startswith("ENDDATA")
+        ]
+
+    if os.path.exists(temp_bulk_path):
+        os.remove(temp_bulk_path)
+
+    include_section = (
+        "$\n"
+        "$ Structural Model\n"
+        f"INCLUDE '{struct_name}'\n"
+        "$\n"
+        "ENDDATA\n"
+    )
+
+    with open(output_file, "w") as f:
+        f.writelines(pre_bulk_lines)
         f.writelines(bulk_cards)
         f.write(include_section)
 

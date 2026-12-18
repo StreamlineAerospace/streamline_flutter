@@ -2,6 +2,7 @@ import tkinter as tk
 from tkinter import filedialog
 from pathlib import Path
 
+
 def select_directory(
     prompt_title: str = "Select a Directory", initial_dir: str = "/"
 ) -> str:
